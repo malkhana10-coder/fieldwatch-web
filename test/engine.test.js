@@ -11,8 +11,8 @@ const base = { mfg: [], uuids: [], svcData: [], vendorIe: [], name: '' }
 const ids = (d) => matchRadio(compiled, { ...base, ...d })
 
 describe('signature engine', () => {
-  it('loads stock catalog 94', () => {
-    expect(cat.catalogVersion).toBe(94)
+  it('loads stock catalog 95', () => {
+    expect(cat.catalogVersion).toBe(95)
     expect(cat.fleets.length).toBeGreaterThan(250)
   })
   it('matches Wi-Fi OUI rows', () => {

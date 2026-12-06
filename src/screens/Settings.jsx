@@ -1,6 +1,7 @@
 import { useEffect, useState, Fragment } from 'react'
 import { useEngine, Icon, Seg, Switch, Setting, ConfirmButton } from '../ui.jsx'
 import { download, pickFile } from '../engine/storage.js'
+import { postAlert } from '../engine/notify.js'
 
 let deferredInstall = null
 if (typeof window !== 'undefined') {
@@ -62,6 +63,28 @@ export function Settings() {
           </select>
         </Setting>
         <Setting title={t('floodDetect')}><Switch checked={s.floodDetect} onChange={(v) => e.set({ floodDetect: v })} /></Setting>
+        <div className="setting" style={{ display: 'block' }}>
+          <div className="small muted" style={{ marginBottom: 6 }}>{t('alertDestHint')}</div>
+          <label className="field"><span>{t('telegramBot')}</span>
+            <input className="input mono" style={{ direction: 'ltr' }} value={s.telegramBot || ''} onChange={(ev) => e.set({ telegramBot: ev.target.value })} />
+          </label>
+          <label className="field"><span>{t('telegramChat')}</span>
+            <input className="input mono" style={{ direction: 'ltr' }} value={s.telegramChat || ''} onChange={(ev) => e.set({ telegramChat: ev.target.value })} />
+          </label>
+          <label className="field"><span>{t('webhookUrl')}</span>
+            <input className="input mono" style={{ direction: 'ltr' }} value={s.webhookUrl || ''} onChange={(ev) => e.set({ webhookUrl: ev.target.value })} />
+          </label>
+          <button className="btn sm" onClick={() => { postAlert(s, 'Fieldwatch test alert'); e.toast(t('testSent')) }} disabled={!(s.telegramBot || s.webhookUrl)}>{t('sendTest')}</button>
+        </div>
+      </div>
+
+      <div className="section-title">{t('baseline')}</div>
+      <div className="card">
+        <Setting title={t('baseline')} hint={t('baselineHint')}><Switch checked={s.baseline} onChange={(v) => e.set({ baseline: v })} /></Setting>
+        <div className="setting" style={{ flexWrap: 'wrap' }}>
+          <button className="btn sm" onClick={() => e.learnBaseline()}><Icon name="target" size={14} />{t('learnBaseline')}</button>
+          <button className="btn sm" onClick={() => e.clearBaseline()}><Icon name="trash" size={14} />{t('clearBaseline')}</button>
+        </div>
       </div>
 
       <div className="section-title">{t('source')}</div>
@@ -78,6 +101,17 @@ export function Settings() {
             try { e.loadReplay(f.text); e.set({ source: 'replay' }) } catch (err) { e.toast(t('importFailed', { e: err.message }), 'warn') }
           }}><Icon name="upload" size={14} />{t('pickLog')}</button>
         </Setting>
+      </div>
+
+      <div className="section-title">{t('sourceSidecar')}</div>
+      <div className="card">
+        <Setting title={t('sidecarUrl')} hint={t('sidecarHint')}>
+          <input className="input mono" style={{ direction: 'ltr' }} value={s.sidecarUrl || ''} onChange={(ev) => e.set({ sidecarUrl: ev.target.value })} />
+        </Setting>
+        <div className="setting">
+          <div className="small muted" style={{ flex: '1 0 100%' }}>{t('sourceSidecar')}</div>
+          <span className={'tag ' + (e.sidecarStatus === 'open' ? 'ok' : e.sidecarStatus ? 'warn' : '')}>{e.sidecarStatus ? t('sidecar' + e.sidecarStatus[0].toUpperCase() + e.sidecarStatus.slice(1)) : t('sidecarOff')}</span>
+        </div>
       </div>
 
       <div className="section-title">{t('exportSettings')}</div>

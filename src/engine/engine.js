@@ -5,18 +5,22 @@ import { decodeFields } from './decode.js'
 import { loadRadioDb, ouiVendor, companyName } from './lookup.js'
 import { Simulator } from './simulator.js'
 import { ls, idb } from './storage.js'
-import { distM } from './geo.js'
+import { distM, bearingDeg, centroid } from './geo.js'
+import { postAlert } from './notify.js'
+import { SidecarLink } from './sidecar.js'
+import { riskScore } from './risk.js'
 import { makeT } from '../i18n.js'
 
-const DEFAULT_FILTERS = { radio: 'BOTH', minRssi: -100, onlyMatched: false, onlyAttention: false, hideMine: false, hideRandom: false, classes: [], maxAge: 60, q: '' }
+const DEFAULT_FILTERS = { radio: 'BOTH', minRssi: -100, onlyMatched: false, onlyAttention: false, hideMine: false, hideRandom: false, hideKnown: false, classes: [], maxAge: 60, q: '' }
 
 function defaultSettings() {
   let lang = 'en'
   try { if ((navigator.language || '').toLowerCase().startsWith('ar')) lang = 'ar' } catch { /* ignore */ }
   return {
     lang, theme: 'system', privacy: false, sound: true, vibrate: true, voice: false, notify: false, cooldown: 60,
-    location: false, density: 'BALANCED', floodDetect: true, source: 'demo', view: 'LIST', sort: 'STRENGTH',
+    location: false, density: 'BALANCED', floodDetect: true, baseline: false, source: 'demo', view: 'LIST', sort: 'STRENGTH',
     accepted: false, filters: { ...DEFAULT_FILTERS }, presets: [],
+    telegramBot: '', telegramChat: '', webhookUrl: '', sidecarUrl: 'ws://127.0.0.1:8189',
   }
 }
 
@@ -33,6 +37,7 @@ class Engine {
     this.named = ls.get('named', {})
     this.watch = new Set(ls.get('watch', null) || [])
     this.watchInit = ls.get('watch', null) != null
+    this.baseline = new Set(ls.get('baseline', []) || [])
     this.fleets = []
     this.stockFleets = []
     this.catalogVersion = null
@@ -53,6 +58,9 @@ class Engine {
     this.error = null
     this.bleState = null
     this.replay = null
+    this.sidecar = null
+    this.sidecarQueue = []
+    this.sidecarStatus = null
     this.stats = { packets: 0, started: 0 }
     this.lastAlert = new Map()
     this.audio = null
@@ -113,7 +121,7 @@ class Engine {
   async saveFleets(next) {
     this.fleets = next
     this.compiled = compileCatalog(next)
-    for (const r of this.radios.values()) this.classify(r)
+    for (const r of this.radios.values()) { this.classify(r); r.risk = riskScore(r, this) }
     await idb.set('fleets', next)
     this.emit()
   }
@@ -179,7 +187,7 @@ class Engine {
       let r = this.radios.get(key)
       const isNew = !r
       if (!r) {
-        r = { key, kind: s.kind, mac, firstSeen: now, history: [], count: 0, positions: [], name: '' }
+        r = { key, kind: s.kind, mac, firstSeen: now, history: [], count: 0, positions: [], name: '', risk: null }
         r.randomized = s.kind === 'BLE' ? isRandomized(mac) : isRandomized(mac)
         r.vendor = ouiVendor(mac)
         this.radios.set(key, r)
@@ -198,12 +206,13 @@ class Engine {
       if (isNew || nameChanged || s.svcData?.length) this.classify(r)
       if (pos) {
         const last = r.positions[r.positions.length - 1]
-        if (!last || distM(last, pos) > 15) { r.positions.push({ lat: pos.lat, lon: pos.lon, t: now }); if (r.positions.length > 40) r.positions.shift() }
+        if (!last || distM(last, pos) > 15) { r.positions.push({ lat: pos.lat, lon: pos.lon, t: now, rssi: s.rssi }); if (r.positions.length > 40) r.positions.shift() }
       }
       this.stats.packets++
       this.logRow(r, now)
       if (sit) this.sitRecord(sit, r, now)
       if (isNew && r.kind === 'BLE') this.trackFlood(r, now)
+      if (isNew && this.settings.baseline && this.baseline.size && !this.baseline.has(key) && !this.isMine(r)) this.flagNewDevice(r, now)
       this.maybeAlert(r, now)
     }
   }
@@ -212,8 +221,70 @@ class Engine {
     for (const [k, r] of this.radios) if (now - r.lastSeen > PRUNE_MS) this.radios.delete(k)
   }
 
+  // ---------- evil twin / SSID spoof ----------
+  detectEvilTwins(now = Date.now()) {
+    const bySsid = new Map()
+    for (const r of this.radios.values()) {
+      if (r.kind !== 'WIFI' || !r.name || r.hidden || now - r.lastSeen > PRUNE_MS) continue
+      const k = r.name.trim().toLowerCase()
+      if (k.length < 2) continue
+      if (!bySsid.has(k)) bySsid.set(k, [])
+      bySsid.get(k).push(r)
+    }
+    for (const list of bySsid.values()) {
+      const macs = new Set(list.map((r) => r.mac))
+      const secur = new Set(list.map((r) => (r.security || 'OPEN').toUpperCase()))
+      const evil = list.length >= 2 && macs.size >= 2
+      for (const r of list) r.evilTwin = evil ? { ssid: r.name, peers: macs.size, mixedSecurity: secur.size > 1 } : null
+    }
+  }
+
+  /** Estimate a bearing toward a radio from the RSSI gradient across the path. */
+  bearingTo(r) {
+    const pts = (r.positions || []).filter((p) => p.rssi != null)
+    if (pts.length < 4) return null
+    const strong = []
+    const weak = []
+    for (const p of pts) (p.rssi >= -70 ? strong : weak).push(p)
+    if (!strong.length || !weak.length) return null
+    const cStrong = centroid(strong)
+    const cWeak = centroid(weak)
+    if (!cStrong || !cWeak) return null
+    const m = distM(cWeak, cStrong)
+    if (m < 5) return null
+    const bearing = bearingDeg(cWeak, cStrong)
+    const rssiAvg = pts.reduce((a, p) => a + p.rssi, 0) / pts.length
+    return { bearing: Math.round(bearing), meters: Math.round(m), rssi: Math.round(rssiAvg), points: pts.length, confidence: Math.min(1, m / 80) }
+  }
+
   isMine(r) { return !!this.named[r.key]?.mine }
   displayName(r) { return this.named[r.key]?.name || r.name }
+
+  /** Recompute the 0-100 defensive risk score for every live radio. */
+  recomputeRisk() { for (const r of this.radios.values()) r.risk = riskScore(r, this) }
+
+  // ---------- baseline (trusted devices) ----------
+  learnBaseline() {
+    this.baseline = new Set([...this.radios.keys()])
+    ls.set('baseline', [...this.baseline])
+    this.toast(this.t('baselineLearned', { n: this.baseline.size }))
+    this.emit()
+  }
+  clearBaseline() {
+    this.baseline = new Set()
+    ls.set('baseline', [])
+    this.toast(this.t('baselineEmpty'), 'warn')
+    this.emit()
+  }
+  flagNewDevice(r, now) {
+    r.newDevice = true
+    const last = this.lastAlert.get('new:' + r.key) || 0
+    if (now - last < this.settings.cooldown * 1000) return
+    this.lastAlert.set('new:' + r.key, now)
+    const iso = (v) => '\u2068' + v + '\u2069'
+    this.toast(this.t('newDeviceBody', { name: iso(this.displayName(r) || r.mac) }), 'alert', r.key)
+    if (this.settings.sound) this.beep(660, 0.1, 1)
+  }
 
   /** Live list after filters. */
   visibleRadios(now = Date.now()) {
@@ -230,6 +301,7 @@ class Engine {
       if (f.onlyAttention && !r.attention) continue
       if (f.hideMine && this.isMine(r)) continue
       if (f.hideRandom && r.kind === 'BLE' && r.randomized && !r.fleetIds.length) continue
+      if (f.hideKnown && this.baseline.has(r.key)) continue
       if (cls.size && !cls.has(r.cls || 'OTHER')) continue
       if (q) {
         const hay = [this.displayName(r), r.mac, r.vendor, r.company, ...r.fleetIds.map((id) => this.fleetById(id)?.name)].join(' ').toLowerCase()
@@ -244,6 +316,7 @@ class Engine {
       FIRST_SEEN: (a, b) => b.firstSeen - a.firstSeen,
       NAME: (a, b) => (this.displayName(a) || '￿').localeCompare(this.displayName(b) || '￿'),
       SIGNATURES: (a, b) => (b.attention - a.attention) || (b.fleetIds.length - a.fleetIds.length) || b.rssi - a.rssi,
+      RISK: (a, b) => (b.risk?.score || 0) - (a.risk?.score || 0),
     }[sort] || ((a, b) => b.rssi - a.rssi)
     return out.sort(by)
   }
@@ -308,6 +381,10 @@ class Engine {
     const iso = (v) => '\u2068' + v + '\u2069'
     const body = t('alertBody', { sig: iso(sig), name: iso(this.displayName(r) || r.mac), rssi: '\u2066' + r.rssi + '\u2069' })
     this.toast(body, 'alert', r.key)
+    if (this.settings.telegramBot || this.settings.webhookUrl) {
+      const plain = `${sig} — ${this.displayName(r) || r.mac} · ${r.rssi} dBm`
+      postAlert(this.settings, plain)
+    }
     if (this.settings.sound) this.beep(880, 0.12, 2)
     if (this.settings.vibrate) try { navigator.vibrate?.([120, 60, 120]) } catch { /* ignore */ }
     if (this.settings.voice) this.speak(t('speakHit', { sig }))
@@ -400,7 +477,7 @@ class Engine {
   renameSit(id, name) { const s = this.sits.find((x) => x.id === id); if (s) { s.name = name; this.persistSits(); this.emit() } }
   sitRecord(s, r, now) {
     let e = s.radios[r.key]
-    if (!e) e = s.radios[r.key] = { key: r.key, kind: r.kind, mac: r.mac, name: r.name, vendor: r.vendor, first: now, last: now, maxRssi: r.rssi, minRssi: r.rssi, sum: 0, count: 0, channel: r.channel || 0, fleetIds: [], pts: [], security: r.security || '' }
+    if (!e) e = s.radios[r.key] = { key: r.key, kind: r.kind, mac: r.mac, name: r.name, vendor: r.vendor, first: now, last: now, maxRssi: r.rssi, minRssi: r.rssi, sum: 0, count: 0, channel: r.channel || 0, fleetIds: [], pts: [], security: r.security || '', hidden: !!r.hidden, randomized: !!r.randomized }
     e.last = now
     e.name = r.name || e.name
     e.maxRssi = Math.max(e.maxRssi, r.rssi)
@@ -450,6 +527,11 @@ class Engine {
       if (!ok) return
     }
     if (src === 'demo') this.sim = new Simulator(() => this.fleets, this.settings.density)
+    if (src === 'sidecar') {
+      this.sidecarQueue = []
+      this.sidecar = new SidecarLink(this.settings.sidecarUrl || 'ws://127.0.0.1:8189', (s) => this.sidecarQueue.push(s), (st) => { this.sidecarStatus = st; this.emit() })
+      this.sidecar.connect()
+    }
     if (src === 'replay' && !this.replay) { this.toast(this.t('sourceReplayHint')); return }
     this.running = true
     this.syncGeo()
@@ -462,6 +544,8 @@ class Engine {
     clearInterval(this.timer)
     try { this.bleScan?.stop() } catch { /* ignore */ }
     this.bleScan = null
+    try { this.sidecar?.close() } catch { /* ignore */ }
+    this.sidecar = null
     this.syncGeo()
     idb.set('log', this.log)
     this.persistSits()
@@ -479,9 +563,16 @@ class Engine {
       const q = this.bleQueue
       this.bleQueue = []
       this.ingest(q, now)
+    } else if (this.settings.source === 'sidecar' && this.sidecarQueue?.length) {
+      const q = this.sidecarQueue
+      this.sidecarQueue = []
+      for (const s of q) if (s.lat != null && s.lon != null) this.pos = { lat: s.lat, lon: s.lon }
+      this.ingest(q, now)
     }
     this.sitPath(now)
     this.prune(now)
+    this.detectEvilTwins(now)
+    this.recomputeRisk()
     if (now % 15000 < 1000) { idb.set('log', this.log); this.persistSits() }
     this.emit()
   }
@@ -542,7 +633,7 @@ class Engine {
 
   // ---------- settings exchange ----------
   exportSettings() {
-    return JSON.stringify({ format: 'fieldwatch-web-settings', version: 1, settings: { ...this.settings, accepted: undefined }, named: this.named, watch: [...this.watch] }, null, 1)
+    return JSON.stringify({ format: 'fieldwatch-web-settings', version: 1, settings: { ...this.settings, accepted: undefined }, named: this.named, watch: [...this.watch], baseline: [...this.baseline] }, null, 1)
   }
   importSettings(text) {
     const j = JSON.parse(text)
@@ -550,6 +641,7 @@ class Engine {
     if (j.settings && typeof j.settings === 'object') this.set({ ...j.settings, accepted: true })
     if (j.named && typeof j.named === 'object') { this.named = j.named; ls.set('named', this.named) }
     if (Array.isArray(j.watch)) { this.watch = new Set(j.watch); ls.set('watch', j.watch) }
+    if (Array.isArray(j.baseline)) { this.baseline = new Set(j.baseline); ls.set('baseline', j.baseline) }
     this.emit()
   }
   async resetAll() {

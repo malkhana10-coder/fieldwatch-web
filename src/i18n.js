@@ -5,7 +5,7 @@
 export const CLASSES = [
   'FINDER', 'BEACON', 'SIGNAGE', 'WEARABLE', 'SURVEILLANCE', 'DRONE', 'HACKING',
   'LAW_ENFORCEMENT', 'VEHICLE', 'GLASSES', 'AUDIO', 'CAMERA', 'THERMOSTAT', 'LOCK',
-  'HEALTH', 'HOME', 'ISP', 'MESH', 'PHONE', 'OTHER',
+  'HEALTH', 'HOME', 'ISP', 'SATELLITE', 'MESH', 'PHONE', 'OTHER',
 ]
 
 const classLabels = {
@@ -14,14 +14,14 @@ const classLabels = {
     SURVEILLANCE: 'Surveillance', DRONE: 'Drones', HACKING: 'Pentest', BODYWORN: 'Wearables',
     LAW_ENFORCEMENT: 'Public safety', VEHICLE: 'Vehicle', GLASSES: 'Glasses', AUDIO: 'Audio',
     CAMERA: 'Cameras', THERMOSTAT: 'Thermostats', LOCK: 'Access control', HEALTH: 'Health',
-    HOME: 'Home IoT', ISP: 'ISP / routers', MESH: 'Mesh', PHONE: 'Phones / PCs', OTHER: 'Other',
+    HOME: 'Home IoT', ISP: 'ISP / routers', SATELLITE: 'Satellite comms', MESH: 'Mesh', PHONE: 'Phones / PCs', OTHER: 'Other',
   },
   ar: {
     FINDER: 'أجهزة التتبّع', BEACON: 'منارات تجارية', SIGNAGE: 'لافتات رقمية', WEARABLE: 'أجهزة قابلة للارتداء',
     SURVEILLANCE: 'مراقبة', DRONE: 'طائرات مسيّرة', HACKING: 'أدوات اختبار الاختراق', BODYWORN: 'أجهزة قابلة للارتداء',
     LAW_ENFORCEMENT: 'السلامة العامة', VEHICLE: 'مركبات', GLASSES: 'نظارات ذكية', AUDIO: 'صوتيات',
     CAMERA: 'كاميرات', THERMOSTAT: 'منظمات حرارة', LOCK: 'التحكم بالدخول', HEALTH: 'صحة',
-    HOME: 'إنترنت الأشياء المنزلي', ISP: 'مزودو الخدمة / موجّهات', MESH: 'شبكات Mesh', PHONE: 'هواتف / حواسيب', OTHER: 'أخرى',
+    HOME: 'إنترنت الأشياء المنزلي', ISP: 'مزودو الخدمة / موجّهات', SATELLITE: 'اتصالات فضائية', MESH: 'شبكات Mesh', PHONE: 'هواتف / حواسيب', OTHER: 'أخرى',
   },
 }
 
@@ -85,6 +85,7 @@ const en = {
   newInB: 'New in B', goneInB: 'Gone in B', inBoth: 'In both', pickTwo: 'Pick two sits to compare',
   log: 'Log', logRows: '{n} rows in log', exportLog: 'Export log', clearLog: 'Clear log', aiExport: 'AI export (prompt)',
   aiExportHint: 'Builds a plain-text summary you can paste into an assistant. Review it before sharing.',
+  ncaReport: 'NCA report', ncaHint: 'Saudi NCA ECC-1:2018 pre-assessment. An automated aid, not a certification.',
   noGps: 'No GPS fix', sitName: 'Sit name', deleteSit: 'Delete sit',
   // alerts
   alertTitle: 'Watchlist hit', alertBody: '{sig} — {name} at {rssi} dBm',
@@ -113,6 +114,24 @@ const en = {
   speakHit: '{sig} nearby',
   tapConfirm: 'Tap again to confirm',
   downloadUnavailable: '{ext} files cannot be saved from this preview. Use the Netlify build.',
+  sourceSidecar: 'Sidecar bridge', sourceSidecarHint: 'Live Wi-Fi & BLE from a companion (Android app or ESP32 relay) streaming over a local WebSocket.',
+  evilTwin: 'Possible evil twin', evilTwinHint: '{n} access points share this SSID',
+  bearing: 'Bearing', toward: 'Likely toward', bearingHint: 'RSSI gradient across your path — a hint, not a fix.',
+  sidecarUrl: 'Sidecar WebSocket URL', sidecarHint: 'Where this page connects to receive real scans, e.g. ws://192.168.1.20:8189.',
+  sidecarOff: 'Not connected', sidecarConnecting: 'Connecting…', sidecarOpen: 'Connected', sidecarClosed: 'Disconnected (retrying)', sidecarUnsupported: 'This browser cannot open a WebSocket to a sidecar.',
+  telegramBot: 'Telegram bot token', telegramChat: 'Telegram chat id', webhookUrl: 'Webhook URL ({text})', alertDestHint: 'Send watchlist alerts to Telegram and/or a {text} webhook (e.g. CallMeBot for WhatsApp).',
+  sendTest: 'Send test', testSent: 'Test alert queued',
+  securityReport: 'Security report', securityReportHint: 'Printable one-page summary (debrief + NCA + evil twin + satellite).',
+  sortRisk: 'Risk',
+  risk: 'Risk score', riskHint: 'Defensive heuristic from signature, address type, encryption, proximity and behaviour — not proof of malice.',
+  riskLow: 'Low', riskMedium: 'Medium', riskHigh: 'High', riskCritical: 'Critical',
+  whatToDo: 'What to do',
+  newDevice: 'New device', newDeviceBody: '{name} was not in your baseline',
+  baseline: 'Detect new devices', baselineHint: 'Learn your current radios, then alert when an address outside the baseline appears.',
+  learnBaseline: 'Learn current radios', clearBaseline: 'Clear baseline', baselineLearned: 'Baseline saved ({n} devices)', baselineEmpty: 'Baseline is empty — learn it first.',
+  fHideKnown: 'Hide known (baseline) devices',
+  rogueAp: 'Rogue-AP heuristic', rogueApHint: 'Locally-administered MAC with a hidden or open SSID is a classic rogue access-point pattern.',
+  topRisk: 'Top risk',
 }
 
 const ar = {
@@ -168,6 +187,7 @@ const ar = {
   newInB: 'جديد في ب', goneInB: 'اختفى في ب', inBoth: 'في كليهما', pickTwo: 'اختر جلستين للمقارنة',
   log: 'السجل', logRows: '{n} سطراً في السجل', exportLog: 'تصدير السجل', clearLog: 'مسح السجل', aiExport: 'تصدير للذكاء الاصطناعي',
   aiExportHint: 'يُنشئ ملخصاً نصياً يمكنك لصقه في مساعد ذكي. راجعه قبل المشاركة.',
+  ncaReport: 'تقرير الهيئة (NCA)', ncaHint: 'تقييم مبدئي وفق ضوابط الهيئة ECC-1:2018. أداة مساعدة آلية وليست شهادة اعتماد.',
   noGps: 'لا يوجد موقع GPS', sitName: 'اسم الجلسة', deleteSit: 'حذف الجلسة',
   alertTitle: 'تنبيه قائمة المراقبة', alertBody: '{sig} — {name} بقوة {rssi} dBm',
   floodTitle: 'احتمال إغراق', floodBody: '{n} عنواناً جديداً خلال ثوانٍ بنفس القوة تقريباً. قد يكون متجراً مليئاً بالعلامات، أو جهازاً واحداً يغيّر عنوانه.',
@@ -194,6 +214,24 @@ const ar = {
   speakHit: '{sig} بالقرب منك',
   tapConfirm: 'اضغط مجدداً للتأكيد',
   downloadUnavailable: 'لا يمكن حفظ ملفات {ext} من هذه المعاينة. استخدم نسخة Netlify.',
+  sourceSidecar: 'جسر جانبي', sourceSidecarHint: 'مسح حي لـ Wi-Fi وBLE من مرافق (تطبيق أندرويد أو مرحّل ESP32) يبث عبر WebSocket محلي.',
+  evilTwin: 'احتمال نقطة وصول مزيّفة', evilTwinHint: '{n} نقطة وصول تبث نفس اسم الشبكة',
+  bearing: 'الاتجاه', toward: 'الموقع المرجّح نحو', bearingHint: 'انحدار قوة الإشارة عبر مسارك — تلميح وليس تحديداً.',
+  sidecarUrl: 'عنوان WebSocket للمرافق', sidecarHint: 'حيث يتصل المتصفح لاستقبال المسح الحقيقي، مثل ws://192.168.1.20:8189.',
+  sidecarOff: 'غير متصل', sidecarConnecting: 'جارٍ الاتصال…', sidecarOpen: 'متصل', sidecarClosed: 'منقطع (إعادة محاولة)', sidecarUnsupported: 'هذا المتصفح لا يستطيع فتح WebSocket إلى مرافق.',
+  telegramBot: 'رمز بوت تلغرام', telegramChat: 'معرّف محادثة تلغرام', webhookUrl: 'عنوان Webhook ({text})', alertDestHint: 'أرسل تنبيهات قائمة المراقبة إلى تلغرام و/أو Webhook بـ{text} (مثل CallMeBot للواتساب).',
+  sendTest: 'إرسال تجريبي', testSent: 'تم تجهيز تنبيه تجريبي',
+  securityReport: 'التقرير الأمني', securityReportHint: 'ملخص قابل للطباعة (التفصيل + الهيئة + نقطة وصول مزيّفة + اتصالات فضائية).',
+  sortRisk: 'الخطورة',
+  risk: 'درجة الخطورة', riskHint: 'تقدير دفاعي من البصمة ونوع العنوان والتشفير والقرب والسلوك — وليس دليلاً على سوء نية.',
+  riskLow: 'منخفضة', riskMedium: 'متوسطة', riskHigh: 'مرتفعة', riskCritical: 'حرجة',
+  whatToDo: 'ماذا تفعل؟',
+  newDevice: 'جهاز جديد', newDeviceBody: '{name} ليس ضمن خط الأساس لديك',
+  baseline: 'كشف الأجهزة الجديدة', baselineHint: 'تعلّم أجهزتك الحالية، ثم نبّه عند ظهور عنوان خارج خط الأساس.',
+  learnBaseline: 'تعلّم الأجهزة الحالية', clearBaseline: 'مسح خط الأساس', baselineLearned: 'حُفظ خط الأساس ({n} جهازاً)', baselineEmpty: 'خط الأساس فارغ — تعلّمه أولاً.',
+  fHideKnown: 'إخفاء الأجهزة المعروفة (خط الأساس)',
+  rogueAp: 'مؤشر نقطة وصول مزيّفة', rogueApHint: 'عنوان مدار محلياً مع SSID مخفي أو مفتوح نمط كلاسيكي لنقطة وصول مزيّفة.',
+  topRisk: 'أعلى خطورة',
 }
 
 export const DICT = { en, ar }

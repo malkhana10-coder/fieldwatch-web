@@ -19,6 +19,7 @@ export function SourcePicker() {
       onChange={(ev) => e.set({ source: ev.target.value })} aria-label={t('source')}>
       <option value="demo">{t('sourceDemo')}</option>
       <option value="ble">{t('sourceBle')}</option>
+      <option value="sidecar">{t('sourceSidecar')}</option>
       <option value="replay">{t('sourceReplay')}</option>
     </select>
   )
@@ -41,6 +42,7 @@ function RadioRow({ r, onOpen, now }) {
           <span className={'radio-name ellipsis' + (!e.displayName(r) ? ' muted' : '')}>{name}</span>
           {named?.mine && <span className="tag ok">{t('mine')}</span>}
           {e.coTravel(r) && !named?.mine && <span className="tag warn">{t('movingWithYou')}</span>}
+          {r.evilTwin && <span className="tag attn">{t('evilTwin')} ×{r.evilTwin.peers}</span>}
         </div>
         <div className="radio-meta">
           <span className={'tag ' + (r.kind === 'WIFI' ? 'wifi' : 'ble')}>{r.kind === 'WIFI' ? 'Wi-Fi' : 'BLE'}</span>
@@ -201,7 +203,7 @@ export function Live({ onOpen }) {
   const radios = e.visibleRadios(now)
   const all = [...e.radios.values()].filter((r) => now - r.lastSeen < e.settings.filters.maxAge * 1000)
   const f = e.settings.filters
-  const filtersOn = f.radio !== 'BOTH' || f.minRssi > -100 || f.onlyMatched || f.onlyAttention || f.hideMine || f.hideRandom || f.classes.length
+  const filtersOn = f.radio !== 'BOTH' || f.minRssi > -100 || f.onlyMatched || f.onlyAttention || f.hideMine || f.hideRandom || f.hideKnown || f.classes.length
   const view = e.settings.view
   return (
     <div>
@@ -235,6 +237,7 @@ export function Live({ onOpen }) {
           <option value="FIRST_SEEN">{t('sortFirst')}</option>
           <option value="NAME">{t('sortName')}</option>
           <option value="SIGNATURES">{t('sortSig')}</option>
+          <option value="RISK">{t('sortRisk')}</option>
         </select>
         <button className={'btn' + (filtersOn ? ' primary' : '')} onClick={() => setShowFilters(true)}><Icon name="filter" size={15} />{t('filters')}</button>
       </div>
@@ -249,7 +252,7 @@ export function Live({ onOpen }) {
           <Icon name={e.running ? 'radar' : 'wifi'} size={40} />
           <div>{all.length ? t('noMatchFilters') : t('noRadios')}</div>
           <div className="small faint" style={{ marginTop: 6, maxWidth: 460, marginInline: 'auto' }}>
-            {e.settings.source === 'demo' ? t('sourceDemoHint') : e.settings.source === 'ble' ? t('sourceBleHint') : t('sourceReplayHint')}
+            {e.settings.source === 'demo' ? t('sourceDemoHint') : e.settings.source === 'ble' ? t('sourceBleHint') : e.settings.source === 'sidecar' ? t('sourceSidecarHint') : t('sourceReplayHint')}
           </div>
           {all.length > 0 && <button className="btn" style={{ marginTop: 12 }} onClick={() => e.resetFilters()}>{t('clearFilters')}</button>}
         </div>
