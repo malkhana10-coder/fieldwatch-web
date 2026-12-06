@@ -1,7 +1,7 @@
 # CLAUDE.md — Fieldwatch Web
 
 ## What this is
-An **unofficial bilingual (Arabic/English) web port** of [Fieldwatch](https://github.com/OffGridPete/Fieldwatch), the passive Wi-Fi & Bluetooth LE field watcher for Android by Off Grid Pete LLC (MIT). This port is NOT made or reviewed by Off Grid Pete LLC — keep the "Unofficial web port" labels. Version 1.3.1 ships as a static site (Netlify) and as an Android app (Capacitor wrapper, sideloaded APK).
+An **unofficial bilingual (Arabic/English) web port** of [Fieldwatch](https://github.com/OffGridPete/Fieldwatch), the passive Wi-Fi & Bluetooth LE field watcher for Android by Off Grid Pete LLC (MIT). This port is NOT made or reviewed by Off Grid Pete LLC — keep the "Unofficial web port" labels. Version 1.4.0 ships as a static site (Netlify) and as an Android app (Capacitor wrapper, sideloaded APK).
 
 ## Stack
 - Vite 5 + React 18, plain JSX, no backend, no database, no secrets in the repo (the Android sideload keystore is the one deliberate exception, see Signing).
@@ -62,7 +62,13 @@ node -e "import('./src/i18n.js').then(({DICT:{en,ar}})=>{const a=Object.keys(en)
 - When you rename a UI label, update the docs that quote it (`docs/*.md`, `README.md`).
 - Keep `LICENSE` and `NOTICE`. Never commit tokens or API keys.
 
-## Recent changes (v1.3.1)
+## Recent changes (v1.4.0)
+- Merged the "Defensive intelligence" work: 0-100 risk score per radio (`src/engine/risk.js`, sort "Risk"), MAC randomization / rogue-AP heuristics, evil-twin detection (same SSID from several APs), RSSI-gradient bearing in radio detail, trusted baseline + "new device" alert + "Hide known" filter, security report.
+- New source "Sidecar bridge" (`src/engine/sidecar.js`, companion in `companion/`: relay.py, ESP32 relay, Android contract). Sightings may carry the scanner's own lat/lon.
+- Webhook alerts (`src/engine/notify.js`, `webhookUrl`, device-only). Telegram still goes through `notifyTelegram()`. CSP `connect-src` allows `https://api.callmebot.com` for WhatsApp; other webhook hosts need a CSP change.
+- `sidecarUrl` and `webhookUrl` are in `DEVICE_ONLY_SETTINGS`; the baseline travels in settings exports.
+
+## v1.3.1
 - Android app: Capacitor wrapper, native share sheet for exports ("Share report (HTML)" replaces Print/PDF in the app), signed release APK published by GitHub Actions.
 - UI audit fixes: layout, RTL, night theme, accessibility, Arabic wording, map XSS.
 - Bridge audit fixes: keep every Remote ID message, slow clients, floods, `addrType`.

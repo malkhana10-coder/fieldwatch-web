@@ -33,6 +33,7 @@ export function Filters({ onClose }) {
           <Setting title={t('fOnlyAttention')}><Switch checked={f.onlyAttention} onChange={(v) => e.setFilters({ onlyAttention: v })} /></Setting>
           <Setting title={t('fHideMine')}><Switch checked={f.hideMine} onChange={(v) => e.setFilters({ hideMine: v })} /></Setting>
           <Setting title={t('fHideRandom')}><Switch checked={f.hideRandom} onChange={(v) => e.setFilters({ hideRandom: v })} /></Setting>
+          <Setting title={t('fHideKnown')}><Switch checked={f.hideKnown} onChange={(v) => e.setFilters({ hideKnown: v })} /></Setting>
         </div>
         <div>
           <div className="row" style={{ margin: '0 2px 8px' }}>

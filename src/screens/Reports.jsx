@@ -1,6 +1,6 @@
 import { useState, useRef, Fragment } from 'react'
 import { useEngine, Icon, Sheet, fmtDur, copyText, ConfirmButton } from '../ui.jsx'
-import { debrief, compareSits, sitCsv, sitGpx, sitKml, sitWigle, logCsv, aiPrompt } from '../engine/reports.js'
+import { debrief, compareSits, sitCsv, sitGpx, sitKml, sitWigle, logCsv, aiPrompt, ncaReportText, securityReportHtml } from '../engine/reports.js'
 import { download, inViewer } from '../engine/storage.js'
 import { maskMac } from '../engine/geo.js'
 import { AiPanel } from './Intel.jsx'
@@ -74,6 +74,7 @@ function Debrief({ sit, onClose }) {
   const privacy = e.settings.privacy
   const d = debrief(sit, e)
   const [prompt, setPrompt] = useState(null)
+  const [nca, setNca] = useState(null)
   const max = d.byClass[0]?.[1] || 1
   const fname = sit.name.replace(/[^\w؀-ۿ-]+/g, '_').slice(0, 40)
   const arrow = t.dir === 'rtl' ? '←' : '→'
@@ -98,6 +99,8 @@ function Debrief({ sit, onClose }) {
             ? <button className="btn sm" onClick={() => shareReportHtml(body.current, { t, sit, fname })}><Icon name="file" size={14} />{t('shareReport')}</button>
             : !inViewer && <button className="btn sm" onClick={() => window.print()}><Icon name="file" size={14} />{t('printPdf')}</button>}
           <button className="btn sm" onClick={() => setPrompt(aiPrompt(sit, e, privacy))}><Icon name="sparkle" size={14} />{t('aiExport')}</button>
+          <button className="btn sm" onClick={() => setNca(ncaReportText(sit, e, t))}><Icon name="shield" size={14} />{t('ncaReport')}</button>
+          <button className="btn sm" onClick={() => download(fname + '-report.html', securityReportHtml(sit, e, t, privacy), 'text/html')}><Icon name="file" size={14} />{t('securityReport')}</button>
         </div>
         {privacy && <div className="note small">{t('privacyHint')}</div>}
         {dropped > 0 && <div className="note info small">{t('sitDropped', { n: dropped })}</div>}
@@ -157,6 +160,12 @@ function Debrief({ sit, onClose }) {
         <Sheet title={t('aiExport')} onClose={() => setPrompt(null)} className="dialog" actions={<button className="btn sm primary" onClick={async () => { await copyText(prompt); e.toast(t('copied')) }}><Icon name="copy" size={14} />{t('share')}</button>}>
           <div className="note info small" style={{ marginBottom: 10 }}>{t('aiExportHint')}</div>
           <pre className="prompt">{prompt}</pre>
+        </Sheet>
+      )}
+      {nca && (
+        <Sheet title={t('ncaReport')} onClose={() => setNca(null)} className="dialog" actions={<button className="btn sm primary" onClick={async () => { await copyText(nca); e.toast(t('copied')) }}><Icon name="copy" size={14} />{t('share')}</button>}>
+          <div className="note info small" style={{ marginBottom: 10 }}>{t('ncaHint')}</div>
+          <pre className="prompt">{nca}</pre>
         </Sheet>
       )}
     </Sheet>

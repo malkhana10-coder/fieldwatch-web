@@ -5,25 +5,28 @@ import { decodeFields } from './decode.js'
 import { loadRadioDb, ouiVendor, companyName } from './lookup.js'
 import { Simulator } from './simulator.js'
 import { ls, idb } from './storage.js'
-import { distM, maskMac } from './geo.js'
+import { distM, maskMac, bearingDeg, centroid } from './geo.js'
 import { findPredecessor, linkRadios, trackerState, PlaceMemory, cellOf, memoryKey, addSample, NO_PLACE } from './intel.js'
 import { decodeAdvert, mergeDrone } from './odid.js'
 import { parseBridgeMessage, validBridgeUrl } from './bridge.js'
+import { postAlert } from './notify.js'
+import { SidecarLink } from './sidecar.js'
+import { riskScore } from './risk.js'
 import { makeT, CLASSES } from '../i18n.js'
 
-const DEFAULT_FILTERS = { radio: 'BOTH', minRssi: -100, onlyMatched: false, onlyAttention: false, hideMine: false, hideRandom: false, classes: [], maxAge: 60, q: '' }
+const DEFAULT_FILTERS = { radio: 'BOTH', minRssi: -100, onlyMatched: false, onlyAttention: false, hideMine: false, hideRandom: false, hideKnown: false, classes: [], maxAge: 60, q: '' }
 
 const TYPES = { string: (v) => typeof v === 'string', boolean: (v) => typeof v === 'boolean', number: (v) => typeof v === 'number' && Number.isFinite(v) }
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v)
 const fin = (v) => typeof v === 'number' && Number.isFinite(v)
 const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '')
 
-export const SOURCES = ['demo', 'ble', 'bridge', 'replay']
+export const SOURCES = ['demo', 'ble', 'bridge', 'sidecar', 'replay']
 // Settings that pick one of a fixed set of values. Anything else (a typo, an
 // older or newer app, "__proto__") would reach lookups like `{…}[sort]`.
 const SETTING_ENUMS = {
   lang: ['en', 'ar'], theme: ['system', 'light', 'dark', 'night'], density: ['SAVER', 'BALANCED', 'PERFORMANCE'],
-  source: SOURCES, view: ['LIST', 'RADAR', 'CLASS', 'TIMELINE', 'MAP'], sort: ['STRENGTH', 'NEWEST', 'FIRST_SEEN', 'NAME', 'SIGNATURES'],
+  source: SOURCES, view: ['LIST', 'RADAR', 'CLASS', 'TIMELINE', 'MAP'], sort: ['STRENGTH', 'NEWEST', 'FIRST_SEEN', 'NAME', 'SIGNATURES', 'RISK'],
 }
 const FILTER_ENUMS = { radio: ['BOTH', 'WIFI', 'BLE'] }
 const CLASS_SET = new Set(CLASSES)
@@ -173,10 +176,11 @@ function defaultSettings() {
   try { if ((navigator.language || '').toLowerCase().startsWith('ar')) lang = 'ar' } catch { /* ignore */ }
   return {
     lang, theme: 'system', privacy: false, sound: true, vibrate: true, voice: false, notify: false, cooldown: 60,
-    location: false, density: 'BALANCED', floodDetect: true, source: 'demo', view: 'LIST', sort: 'STRENGTH',
+    location: false, density: 'BALANCED', floodDetect: true, baseline: false, source: 'demo', view: 'LIST', sort: 'STRENGTH',
     tgEnabled: false, tgToken: '', tgChatId: '', watchedNets: [], sentinel: false, sentinelNewOnly: true,
     trackerAlerts: true, bridgeUrl: '', aiKey: '',
     accepted: false, filters: { ...DEFAULT_FILTERS }, presets: [],
+    webhookUrl: '', sidecarUrl: 'ws://127.0.0.1:8189',
   }
 }
 
@@ -187,7 +191,7 @@ const LOG_CAP = 6000
 // Credentials never leave this device: the Telegram bot, the bridge URL (it
 // carries the bridge's access token) and the Anthropic API key are stripped from
 // every export and ignored on every import.
-const DEVICE_ONLY_SETTINGS = ['tgEnabled', 'tgToken', 'tgChatId', 'bridgeUrl', 'aiKey']
+const DEVICE_ONLY_SETTINGS = ['tgEnabled', 'tgToken', 'tgChatId', 'bridgeUrl', 'aiKey', 'webhookUrl', 'sidecarUrl']
 const TG_MIN_GAP_MS = 5000
 const TG_QUEUE_CAP = 20
 const HISTORY_CAP = 180
@@ -217,6 +221,9 @@ class Engine {
     const watch = ls.get('watch', null)
     this.watch = new Set(Array.isArray(watch) ? watch.filter((x) => typeof x === 'string') : [])
     this.watchInit = Array.isArray(watch)
+    // Trusted baseline: radio keys learned as "normal" so new arrivals can be flagged.
+    const baseline = ls.get('baseline', [])
+    this.baseline = new Set(Array.isArray(baseline) ? baseline.filter((x) => typeof x === 'string') : [])
     this.fleets = []
     this.stockFleets = []
     this.catalogVersion = null
@@ -237,6 +244,9 @@ class Engine {
     this.error = null
     this.bleState = null
     this.replay = null
+    this.sidecar = null
+    this.sidecarQueue = []
+    this.sidecarStatus = null
     this.stats = { packets: 0, started: 0 }
     this.lastAlert = new Map()
     this.audio = null
@@ -330,7 +340,7 @@ class Engine {
   async saveFleets(next) {
     this.fleets = next
     this.compiled = compileCatalog(next)
-    for (const r of this.radios.values()) this.classify(r)
+    for (const r of this.radios.values()) { this.classify(r); r.risk = riskScore(r, this) }
     await idb.set('fleets', next)
     this.emit()
   }
@@ -406,7 +416,7 @@ class Engine {
       const isNew = !r
       if (!r) {
         // `src` records which source produced the radio, so it only ever reaches that source's place memory.
-        r = { key, kind: s.kind, mac, firstSeen: now, history: [], count: 0, positions: [], name: '', src: this.settings.source }
+        r = { key, kind: s.kind, mac, firstSeen: now, history: [], count: 0, positions: [], name: '', src: this.settings.source, risk: null }
         r.vendor = ouiVendor(mac)
         // BLE random addresses (resolvable private, static random…) don't reliably set the
         // "locally administered" bit Wi-Fi uses. Trust the address type when the source
@@ -434,7 +444,7 @@ class Engine {
       if (isNew || nameChanged || s.svcData?.length) this.classify(r)
       if (pos) {
         const last = r.positions[r.positions.length - 1]
-        if (!last || distM(last, pos) > 15) { r.positions.push({ lat: pos.lat, lon: pos.lon, t: now }); if (r.positions.length > 40) r.positions.shift() }
+        if (!last || distM(last, pos) > 15) { r.positions.push({ lat: pos.lat, lon: pos.lon, t: now, rssi }); if (r.positions.length > 40) r.positions.shift() }
         addSample(r, pos, now)
       }
       this.placeMem(r.src).observe(r, cell, now)
@@ -442,6 +452,7 @@ class Engine {
       this.logRow(r, now)
       if (sit) this.sitRecord(sit, r, now)
       if (isNew && r.kind === 'BLE') this.trackFlood(r, now)
+      if (isNew && this.settings.baseline && this.baseline.size && !this.baseline.has(key) && !this.isMine(r)) this.flagNewDevice(r, now)
       this.maybeAlert(r, now, isNew)
       if (isNew && this.settings.sentinel) this.sentinelAlert(r)
     }
@@ -458,6 +469,42 @@ class Engine {
     }
   }
 
+  // ---------- evil twin / SSID spoof ----------
+  detectEvilTwins(now = Date.now()) {
+    const bySsid = new Map()
+    for (const r of this.radios.values()) {
+      if (r.kind !== 'WIFI' || !r.name || r.hidden || now - r.lastSeen > PRUNE_MS) continue
+      const k = r.name.trim().toLowerCase()
+      if (k.length < 2) continue
+      if (!bySsid.has(k)) bySsid.set(k, [])
+      bySsid.get(k).push(r)
+    }
+    for (const list of bySsid.values()) {
+      const macs = new Set(list.map((r) => r.mac))
+      const secur = new Set(list.map((r) => (r.security || 'OPEN').toUpperCase()))
+      const evil = list.length >= 2 && macs.size >= 2
+      for (const r of list) r.evilTwin = evil ? { ssid: r.name, peers: macs.size, mixedSecurity: secur.size > 1 } : null
+    }
+  }
+
+  /** Estimate a bearing toward a radio from the RSSI gradient across the path. */
+  bearingTo(r) {
+    const pts = (r.positions || []).filter((p) => p.rssi != null)
+    if (pts.length < 4) return null
+    const strong = []
+    const weak = []
+    for (const p of pts) (p.rssi >= -70 ? strong : weak).push(p)
+    if (!strong.length || !weak.length) return null
+    const cStrong = centroid(strong)
+    const cWeak = centroid(weak)
+    if (!cStrong || !cWeak) return null
+    const m = distM(cWeak, cStrong)
+    if (m < 5) return null
+    const bearing = bearingDeg(cWeak, cStrong)
+    const rssiAvg = pts.reduce((a, p) => a + p.rssi, 0) / pts.length
+    return { bearing: Math.round(bearing), meters: Math.round(m), rssi: Math.round(rssiAvg), points: pts.length, confidence: Math.min(1, m / 80) }
+  }
+
   isMine(r) { return !!this.named[r.key]?.mine }
   displayName(r) { return this.named[r.key]?.name || r.name }
   /** First watched network whose SSID matches (case-insensitive). */
@@ -466,6 +513,32 @@ class Engine {
     const name = (r.name || '').toLowerCase().trim()
     if (!name) return null
     return list.find((w) => w && name === String(w).toLowerCase().trim()) || null
+  }
+
+  /** Recompute the 0-100 defensive risk score for every live radio. */
+  recomputeRisk() { for (const r of this.radios.values()) r.risk = riskScore(r, this) }
+
+  // ---------- baseline (trusted devices) ----------
+  learnBaseline() {
+    this.baseline = new Set([...this.radios.keys()])
+    ls.set('baseline', [...this.baseline])
+    this.toast(this.t('baselineLearned', { n: this.baseline.size }))
+    this.emit()
+  }
+  clearBaseline() {
+    this.baseline = new Set()
+    ls.set('baseline', [])
+    this.toast(this.t('baselineEmpty'), 'warn')
+    this.emit()
+  }
+  flagNewDevice(r, now) {
+    r.newDevice = true
+    const last = this.lastAlert.get('new:' + r.key) || 0
+    if (now - last < this.settings.cooldown * 1000) return
+    this.lastAlert.set('new:' + r.key, now)
+    const iso = (v) => '\u2068' + v + '\u2069'
+    this.toast(this.t('newDeviceBody', { name: iso(this.displayName(r) || r.mac) }), 'alert', r.key)
+    if (this.settings.sound) this.beep(660, 0.1, 1)
   }
 
   /** Live list after filters. */
@@ -483,6 +556,7 @@ class Engine {
       if (f.onlyAttention && !r.attention) continue
       if (f.hideMine && this.isMine(r)) continue
       if (f.hideRandom && r.kind === 'BLE' && r.randomized && !r.fleetIds.length) continue
+      if (f.hideKnown && this.baseline.has(r.key)) continue
       if (cls.size && !cls.has(r.cls || 'OTHER')) continue
       if (q) {
         const hay = [this.displayName(r), r.mac, r.vendor, r.company, ...r.fleetIds.map((id) => this.fleetById(id)?.name)].join(' ').toLowerCase()
@@ -497,6 +571,7 @@ class Engine {
       FIRST_SEEN: (a, b) => b.firstSeen - a.firstSeen,
       NAME: (a, b) => (this.displayName(a) || '￿').localeCompare(this.displayName(b) || '￿'),
       SIGNATURES: (a, b) => (b.attention - a.attention) || (b.fleetIds.length - a.fleetIds.length) || b.rssi - a.rssi,
+      RISK: (a, b) => (b.risk?.score || 0) - (a.risk?.score || 0),
     }
     return out.sort(Object.hasOwn(by, sort) ? by[sort] : by.STRENGTH)
   }
@@ -627,7 +702,7 @@ class Engine {
    * replay (possibly of a demo log, with replay-time days) get throwaway memories.
    */
   placeMem(src = this.settings.source) {
-    if (src === 'ble' || src === 'bridge') return this.mem
+    if (src === 'ble' || src === 'bridge' || src === 'sidecar') return this.mem
     let m = this.scratchMems.get(src)
     if (!m) this.scratchMems.set(src, (m = new PlaceMemory()))
     return m
@@ -722,6 +797,8 @@ class Engine {
     const iso = (v) => '\u2068' + v + '\u2069'
     const body = t('alertBody', { sig: iso(sig), name: iso(this.displayName(r) || maskMac(r.mac, this.settings.privacy)), rssi: '\u2066' + r.rssi + '\u2069' })
     this.toast(body, 'alert', r.key)
+    // Telegram goes through notifyTelegram() below; the webhook is the extra outbound channel.
+    if (this.settings.webhookUrl) postAlert({ webhookUrl: this.settings.webhookUrl }, `${sig} — ${this.tgName(r)} · ${r.rssi} dBm`)
     if (this.settings.sound) this.beep(880, 0.12, 2)
     if (this.settings.vibrate) try { navigator.vibrate?.([120, 60, 120]) } catch { /* ignore */ }
     if (this.settings.voice) this.speak(t('speakHit', { sig }))
@@ -878,6 +955,8 @@ class Engine {
       if (r.sitDropped === s.id) { r.sitDropped = null; s.dropped = Math.max(0, (s.dropped || 0) - 1) }
       e = s.radios[r.key] = { key: r.key, kind: r.kind, mac: r.mac, name: r.name, vendor: r.vendor, first: now, last: now, maxRssi: r.rssi, minRssi: r.rssi, sum: 0, count: 0, channel: r.channel || 0, fleetIds: [], pts: [] }
       if (r.security) e.security = r.security
+      if (r.hidden) e.hidden = true
+      if (r.randomized) e.randomized = true
       this.sitCounts.set(s, n + 1)
     }
     this.sitsDirty = true
@@ -952,6 +1031,11 @@ class Engine {
     }
     if (src === 'bridge' && !this.startBridge()) return
     if (src === 'demo') this.sim = new Simulator(() => this.fleets, this.settings.density)
+    if (src === 'sidecar') {
+      this.sidecarQueue = []
+      this.sidecar = new SidecarLink(this.settings.sidecarUrl || 'ws://127.0.0.1:8189', (s) => this.sidecarQueue.push(s), (st) => { this.sidecarStatus = st; this.emit() })
+      this.sidecar.connect()
+    }
     if (src === 'replay' && !this.replay) { this.toast(this.t('sourceReplayHint')); return }
     this.running = true
     this.syncGeo()
@@ -970,6 +1054,8 @@ class Engine {
     this.bleQueue = []
     this.stopBridge()
     this.bridgeQueue = []
+    try { this.sidecar?.close() } catch { /* ignore */ }
+    this.sidecar = null
     this.syncGeo()
     idb.set('log', this.log)
     this.persistSits(false)
@@ -998,6 +1084,12 @@ class Engine {
       const q = this.bridgeQueue
       this.bridgeQueue = []
       this.ingest(q, now)
+    } else if (this.settings.source === 'sidecar' && this.sidecarQueue?.length) {
+      const q = this.sidecarQueue
+      this.sidecarQueue = []
+      // The companion reports where its own scanner was when it heard each radio.
+      for (const x of q) if (fin(x.lat) && fin(x.lon)) this.pos = { lat: x.lat, lon: x.lon }
+      this.ingest(q, now)
     }
     this.sitPath(now)
     this.linkRotations(now)
@@ -1005,6 +1097,8 @@ class Engine {
     // minute or so, and a modulo test would then almost never fire.
     if (now - (this.lastTrackerCheck || 0) >= 5000) { this.lastTrackerCheck = now; this.checkTrackers(now) }
     this.prune(now)
+    this.detectEvilTwins(now)
+    this.recomputeRisk()
     if (now - (this.lastSave || 0) >= 15000) {
       this.lastSave = now
       if (this.sitsDirty) this.persistSits(false)
@@ -1130,7 +1224,7 @@ class Engine {
 
   // ---------- settings exchange ----------
   exportSettings() {
-    return JSON.stringify({ format: 'fieldwatch-web-settings', version: 1, settings: portableSettings(this.settings), named: this.named, watch: [...this.watch] }, null, 1)
+    return JSON.stringify({ format: 'fieldwatch-web-settings', version: 1, settings: portableSettings(this.settings), named: this.named, watch: [...this.watch], baseline: [...this.baseline] }, null, 1)
   }
   /** Sanitised settings / named / watch sections of an imported file (null when absent). */
   importedPrefs(j) {
@@ -1138,12 +1232,14 @@ class Engine {
       settings: isObj(j.settings) ? { ...sanitizeSettings(portableSettings(j.settings), portableSettings(this.settings)), accepted: true } : null,
       named: isObj(j.named) ? sanitizeNamed(j.named) : null,
       watch: Array.isArray(j.watch) ? j.watch.filter((x) => typeof x === 'string').slice(0, 5000) : null,
+      baseline: Array.isArray(j.baseline) ? j.baseline.filter((x) => typeof x === 'string').slice(0, 20000) : null,
     }
   }
-  applyPrefs({ settings, named, watch }) {
+  applyPrefs({ settings, named, watch, baseline }) {
     if (settings) this.set(settings)
     if (named) { this.named = named; ls.set('named', this.named) }
     if (watch) { this.watch = new Set(watch); ls.set('watch', [...this.watch]) }
+    if (baseline) { this.baseline = new Set(baseline); ls.set('baseline', [...this.baseline]) }
   }
   importSettings(text) {
     const j = JSON.parse(text)
@@ -1246,6 +1342,8 @@ function normSitRadio(key, e, start) {
     pts: Array.isArray(e.pts) ? e.pts.map((p) => normPt(p, first, maxRssi)).filter(Boolean).slice(0, SIT_PTS_IMPORT_CAP) : [],
   }
   if (typeof e.security === 'string' && e.security) out.security = e.security.slice(0, 64)
+  if (e.hidden === true) out.hidden = true
+  if (e.randomized === true) out.randomized = true
   if (e.mine === true) out.mine = true
   if (e.flood === true) out.flood = true
   return out

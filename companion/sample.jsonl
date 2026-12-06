@@ -1,0 +1,5 @@
+{"kind":"WIFI","mac":"AA:BB:CC:DD:EE:FF","name":"LabNet","rssi":-42,"channel":6,"freq":2437,"security":"WPA2-PSK","hidden":false,"mfg":[],"uuids":[],"svcData":[],"vendorIe":[],"lat":24.7136,"lon":46.6753}
+# a comment line that must be ignored
+{"kind":"BLE","mac":"C2:00:00:00:00:01","name":"Tile-Probe","rssi":-61,"mfg":[{"companyId":76,"dataHex":"0102"}],"svcData":[{"uuid":"FEED"}],"lat":24.7136,"lon":46.6753}
+not json at all
+{"kind":"GPS","mac":"00:00:00:00:00:00","name":"should-drop"}

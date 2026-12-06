@@ -3,6 +3,7 @@ import { useEngine, Icon, Seg, Switch, Setting, ConfirmButton } from '../ui.jsx'
 import { download, pickFile } from '../engine/storage.js'
 import { APP_VERSION } from '../engine/engine.js'
 import { isNativeApp } from './format.jsx'
+import { postAlert } from '../engine/notify.js'
 
 let deferredInstall = null
 if (typeof window !== 'undefined') {
@@ -117,6 +118,23 @@ export function Settings() {
             err ? e.toast(t('tgFail', { e: err }), 'warn') : e.toast(t('tgSent'))
           }}><Icon name="bell" size={14} />{t('tgTest')}</button>
         </div>
+        <div className="setting" style={{ flexWrap: 'wrap' }}>
+          <div style={{ flex: '1 0 100%' }}>
+            <div>{t('webhookUrl')}</div>
+            <div className="small muted">{t('alertDestHint')}</div>
+          </div>
+          <input className="input mono" type="password" dir="ltr" aria-label={t('webhookUrl')} value={s.webhookUrl || ''} placeholder="https://api.callmebot.com/whatsapp.php?…&text={text}" autoComplete="off" onChange={(ev) => e.set({ webhookUrl: ev.target.value.trim() })} />
+          <button className="btn sm" disabled={!s.webhookUrl} onClick={() => { postAlert({ webhookUrl: s.webhookUrl }, t('appName') + ' — ' + t('sendTest')); e.toast(t('testSent')) }}><Icon name="bell" size={14} />{t('sendTest')}</button>
+        </div>
+      </div>
+
+      <div className="section-title">{t('baseline')}</div>
+      <div className="card">
+        <Setting title={t('baseline')} hint={t('baselineHint')}><Switch checked={s.baseline} onChange={(v) => e.set({ baseline: v })} /></Setting>
+        <div className="setting" style={{ flexWrap: 'wrap' }}>
+          <button className="btn sm" onClick={() => e.learnBaseline()}><Icon name="target" size={14} />{t('learnBaseline')}</button>
+          <button className="btn sm" onClick={() => e.clearBaseline()}><Icon name="trash" size={14} />{t('clearBaseline')}</button>
+        </div>
       </div>
 
       <div className="section-title">{t('source')}</div>
@@ -168,6 +186,18 @@ export function Settings() {
         <Setting title={t('forgetPlaces')} hint={t('forgetPlacesHint', { n: Object.keys(e.mem.devices).length })}>
           <ConfirmButton className="btn sm danger" confirmLabel={t('tapConfirm')} onConfirm={() => e.forgetPlaces()}><Icon name="trash" size={14} />{t('forgetPlaces')}</ConfirmButton>
         </Setting>
+      </div>
+
+      <div className="section-title">{t('sourceSidecar')}</div>
+      <div className="card">
+        <div className="setting" style={{ flexWrap: 'wrap' }}>
+          <div style={{ flex: '1 0 100%' }}>
+            <div>{t('sidecarUrl')}</div>
+            <div className="small muted">{t('sidecarHint')}</div>
+          </div>
+          <input className="input mono grow" dir="ltr" aria-label={t('sidecarUrl')} value={s.sidecarUrl || ''} placeholder="ws://127.0.0.1:8189" autoComplete="off" onChange={(ev) => e.set({ sidecarUrl: ev.target.value.trim() })} />
+          <span className={'tag ' + (e.sidecarStatus === 'open' ? 'ok' : e.sidecarStatus ? 'warn' : '')}>{t({ open: 'sidecarOpen', connecting: 'sidecarConnecting', closed: 'sidecarClosed', error: 'sidecarClosed', unsupported: 'sidecarUnsupported' }[e.sidecarStatus] || 'sidecarOff')}</span>
+        </div>
       </div>
 
       <div className="section-title">{t('exportSettings')}</div>

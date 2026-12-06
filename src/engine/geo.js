@@ -30,3 +30,28 @@ export function csvCell(v) {
 }
 
 export const xmlEsc = (s) => String(s ?? '').replace(/[<>&'"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' }[c]))
+
+/** Average of a set of {lat,lon} points (fine for the small areas a sit covers). */
+export function centroid(points) {
+  let lat = 0
+  let lon = 0
+  let n = 0
+  for (const p of points) { lat += p.lat; lon += p.lon; n++ }
+  return n ? { lat: lat / n, lon: lon / n } : null
+}
+
+/** Initial bearing in degrees (0=N, 90=E) from point a to point b. */
+export function bearingDeg(a, b) {
+  const toR = (x) => (x * Math.PI) / 180
+  const toD = (x) => (x * 180) / Math.PI
+  const dLon = toR(b.lon - a.lon)
+  const y = Math.sin(dLon) * Math.cos(toR(b.lat))
+  const x = Math.cos(toR(a.lat)) * Math.sin(toR(b.lat)) - Math.sin(toR(a.lat)) * Math.cos(toR(b.lat)) * Math.cos(dLon)
+  return (toD(Math.atan2(y, x)) + 360) % 360
+}
+
+/** 8-point compass label for a bearing. */
+export function compassDir(bearing) {
+  const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
+  return dirs[Math.round((((bearing % 360) + 360) % 360) / 45) % 8]
+}
